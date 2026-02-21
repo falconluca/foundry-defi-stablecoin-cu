@@ -221,6 +221,7 @@ contract DSCEngine is ReentrancyGuard {
     /// @dev 如果您担心可能被清算，只想销毁 DSC 但保留抵押品，可以使用此函数
     function burnDsc(uint256 amount) external moreThanZero(amount) {
         _burnDsc(amount, msg.sender, msg.sender);
+
         _revertIfHealthFactorIsBroken(msg.sender); // 这个检查理论上不会触发...
     }
 
@@ -337,11 +338,14 @@ contract DSCEngine is ReentrancyGuard {
     )
         private
     {
-        // 更新用户抵押品记录
+        // 1. 更新用户抵押品记录
+        // 相减之后若为负数会自动回退，因为 uint256 不允许负数
         s_collateralDeposited[from][tokenCollateralAddress] -= amountCollateral;
-        // 发出赎回事件
+
+        // 2. 发出赎回事件
         emit CollateralRedeemed(from, to, tokenCollateralAddress, amountCollateral);
-        // 将抵押品转给用户
+
+        // 3. 将抵押品转给用户
         bool success = IERC20(tokenCollateralAddress).transfer(to, amountCollateral);
         if (!success) {
             revert DSCEngine__TransferFailed();
