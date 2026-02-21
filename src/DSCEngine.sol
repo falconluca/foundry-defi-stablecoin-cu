@@ -99,10 +99,13 @@ contract DSCEngine is ReentrancyGuard {
 
     /// @dev 代币地址到价格源地址的映射
     mapping(address collateralToken => address priceFeed) private s_priceFeeds;
+
     /// @dev 用户存入的抵押品数量映射（用户 => 代币 => 数量）
     mapping(address user => mapping(address collateralToken => uint256 amount)) private s_collateralDeposited;
+
     /// @dev 用户铸造的 DSC 数量映射
     mapping(address user => uint256 amount) private s_DSCMinted;
+
     /// @dev 抵押代币地址数组（如果我们确切知道有多少代币，可以设为不可变！）
     address[] private s_collateralTokens;
 
@@ -294,11 +297,17 @@ contract DSCEngine is ReentrancyGuard {
         nonReentrant
         isAllowedToken(tokenCollateralAddress)
     {
-        // 更新用户抵押品记录
+        // 1. 更新用户抵押品记录
         s_collateralDeposited[msg.sender][tokenCollateralAddress] += amountCollateral;
-        // 发出存入事件
+
+        // 2. 发出存入事件
         emit CollateralDeposited(msg.sender, tokenCollateralAddress, amountCollateral);
-        // 从用户转账到合约
+
+        // 3. 从用户转账到合约
+        // 从 msg.sender 转账到 address(this) 的 amountCollateral 数量的 tokenCollateralAddress 代币
+        /*
+        注意：tokenCollateralAddress 和 amountCollateral 在这里就是比特币或者以太坊和对应的数量
+        */
         bool success = IERC20(tokenCollateralAddress).transferFrom(msg.sender, address(this), amountCollateral);
         if (!success) {
             revert DSCEngine__TransferFailed();
