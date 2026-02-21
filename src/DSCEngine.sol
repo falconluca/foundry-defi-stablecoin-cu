@@ -252,6 +252,7 @@ contract DSCEngine is ReentrancyGuard {
         if (startingUserHealthFactor >= MIN_HEALTH_FACTOR) {
             revert DSCEngine__HealthFactorOk();
         }
+
         // 如果偿还 100 DSC，我们需要价值 $100 的抵押品
         uint256 tokenAmountFromDebtCovered = getTokenAmountFromUsd(collateral, debtToCover);
         // 并给予清算者 10% 的奖励
@@ -261,7 +262,10 @@ contract DSCEngine is ReentrancyGuard {
         uint256 bonusCollateral = (tokenAmountFromDebtCovered * LIQUIDATION_BONUS) / LIQUIDATION_PRECISION;
         // 销毁等于 debtToCover 的 DSC
         // 根据销毁的数量计算出要收回的抵押品数量
-        _redeemCollateral(collateral, tokenAmountFromDebtCovered + bonusCollateral, user, msg.sender);
+
+        uint256 amountCollateral = tokenAmountFromDebtCovered + bonusCollateral;
+        _redeemCollateral(collateral, amountCollateral, user, msg.sender);
+
         _burnDsc(debtToCover, user, msg.sender);
 
         // 检查清算后用户的健康因子
