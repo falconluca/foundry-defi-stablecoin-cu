@@ -104,6 +104,7 @@ contract DSCEngine is ReentrancyGuard {
     mapping(address user => mapping(address collateralToken => uint256 amount)) private s_collateralDeposited;
 
     /// @dev 用户铸造的 DSC 数量映射
+    // 用户 -> DSC 债务
     mapping(address user => uint256 amount) private s_DSCMinted;
 
     /// @dev 抵押代币地址数组（如果我们确切知道有多少代币，可以设为不可变！）
@@ -154,6 +155,8 @@ contract DSCEngine is ReentrancyGuard {
         // 例如 ETH / USD 或 MKR / USD
         for (uint256 i = 0; i < tokenAddresses.length; i++) {
             s_priceFeeds[tokenAddresses[i]] = priceFeedAddresses[i];
+
+            // 这个数组用于计算用户抵押品总价值，即 getAccountCollateralValue 方法
             s_collateralTokens.push(tokenAddresses[i]);
         }
         i_dsc = DecentralizedStableCoin(dscAddress);
@@ -276,10 +279,14 @@ contract DSCEngine is ReentrancyGuard {
     /// @param amountDscToMint 要铸造的 DSC 数量
     /// @notice 只有在有足够抵押品的情况下才能铸造 DSC
     function mintDsc(uint256 amountDscToMint) public moreThanZero(amountDscToMint) nonReentrant {
+        // 1. 创建 DSC 债务/记账
         s_DSCMinted[msg.sender] += amountDscToMint;
-        _revertIfHealthFactorIsBroken(msg.sender);
-        bool minted = i_dsc.mint(msg.sender, amountDscToMint);
 
+        // 2. 检查健康因子
+        _revertIfHealthFactorIsBroken(msg.sender);
+
+        // 3. 将 DSC 转账给用户
+        bool minted = i_dsc.mint(msg.sender, amountDscToMint);
         if (minted != true) {
             revert DSCEngine__MintFailed();
         }
@@ -373,6 +380,8 @@ contract DSCEngine is ReentrancyGuard {
         returns (uint256 totalDscMinted, uint256 collateralValueInUsd)
     {
         totalDscMinted = s_DSCMinted[user];
+
+        // 抵押物涉及多个代币（例如比特币和以太币），因此我们需要遍历所有抵押代币并计算总价值
         collateralValueInUsd = getAccountCollateralValue(user);
     }
 
@@ -381,6 +390,7 @@ contract DSCEngine is ReentrancyGuard {
     /// @return 健康因子（低于 MIN_HEALTH_FACTOR 表示可以被清算）
     function _healthFactor(address user) private view returns (uint256) {
         (uint256 totalDscMinted, uint256 collateralValueInUsd) = _getAccountInformation(user);
+
         return _calculateHealthFactor(totalDscMinted, collateralValueInUsd);
     }
 
@@ -393,9 +403,14 @@ contract DSCEngine is ReentrancyGuard {
         (, int256 price,,,) = priceFeed.staleCheckLatestRoundData();
         // 1 ETH = 1000 USD
         // Chainlink 返回的值将是 1000 * 1e8
+        // https://docs.chain.link/data-feeds/price-feeds/addresses?networkType=testnet&showDetails=true
         // 大多数 USD 交易对有 8 位小数，所以我们假设它们都是这样
         // 我们希望所有内容都以 WEI 表示，所以在末尾添加 10 个零
-        return ((uint256(price) * ADDITIONAL_FEED_PRECISION) * amount) / PRECISION;
+
+        // 美元价值 = (Chainlink价格 × 1e10) × 代币数量 / 1e18
+        uint256 originPrice = uint256(price) * ADDITIONAL_FEED_PRECISION;
+        uint256 usdValue = (originPrice * amount) / PRECISION; // 归一化到 18位
+        return usdValue;
     }
 
     /// @notice 计算健康因子
@@ -403,6 +418,7 @@ contract DSCEngine is ReentrancyGuard {
     /// @param collateralValueInUsd 抵押品的美元价值
     /// @return 健康因子
     /// @dev 健康因子 = (抵押品价值 * 清算阈值) / DSC 债务
+    /// 公式：https://aave.com/help/borrowing/liquidations
     function _calculateHealthFactor(
         uint256 totalDscMinted,
         uint256 collateralValueInUsd
@@ -412,11 +428,15 @@ contract DSCEngine is ReentrancyGuard {
         returns (uint256)
     {
         // 如果没有债务，健康因子为最大值
-        if (totalDscMinted == 0) return type(uint256).max;
+        if (totalDscMinted == 0) {
+            return type(uint256).max;
+        }
+
         // 根据清算阈值调整抵押品价值
-        uint256 collateralAdjustedForThreshold = (collateralValueInUsd * LIQUIDATION_THRESHOLD) / LIQUIDATION_PRECISION;
+        uint256 collateralAdjustedForThreshold = (collateralValueInUsd * LIQUIDATION_THRESHOLD) / LIQUIDATION_PRECISION; // 清算精度：解决百分比存储问题，Solidity没有小数
+
         // 计算健康因子
-        return (collateralAdjustedForThreshold * PRECISION) / totalDscMinted;
+        return (collateralAdjustedForThreshold * PRECISION) / totalDscMinted; // 18位精度：解决小数精度问题
     }
 
     /// @notice 如果健康因子被破坏则回退
